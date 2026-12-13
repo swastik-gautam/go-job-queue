@@ -191,3 +191,33 @@ func (s *PostgresStore) ClaimJobs(
 
 	return claimedJobs, nil
 }
+
+// update jobs status
+
+func (s *PostgresStore) MarkDone(ctx context.Context, id string) error {
+	query := `
+		UPDATE jobs
+		SET status = $1, finished_at = NOW(), last_error = NULL
+		WHERE id = $2
+	`
+	_, err := s.DB.Exec(ctx, query, string(job.StatusDone), id)
+	if err != nil {
+		return fmt.Errorf("mark job done: %w", err)
+	}
+	return nil
+}
+
+// update job status
+
+func (s *PostgresStore) MarkFailed(ctx context.Context, id string, errMsg string) error {
+	query := `
+		UPDATE jobs
+		SET status = $1, finished_at = NOW(), last_error = $2
+		WHERE id = $3
+	`
+	_, err := s.DB.Exec(ctx, query, string(job.StatusFailed), errMsg, id)
+	if err != nil {
+		return fmt.Errorf("mark job failed: %w", err)
+	}
+	return nil
+}

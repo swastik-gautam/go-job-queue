@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -12,24 +11,7 @@ import (
 	"github.com/swastik-gautam/go-job-queue/store"
 )
 
-type Worker struct {
-	store    *store.Store
-	registry *handlers.Registry
-}
-
-func New(s *store.Store, r *handlers.Registry) *Worker {
-	return &Worker{
-		store:    s,
-		registry: r,
-	}
-}
-
-func Start(
-	jobs <-chan job.Job,
-	workerCount int,
-	wg *sync.WaitGroup,
-	w *Worker,
-) {
+func Start(pgStore *store.PostgresStore, jobs <-chan job.Job, workerCount int, wg *sync.WaitGroup) {
 	for i := 1; i <= workerCount; i++ {
 		wg.Add(1)
 
@@ -37,62 +19,47 @@ func Start(
 			defer wg.Done()
 
 			for j := range jobs {
-				log.Printf("Worker %d received job %s", workerID, j.ID)
-				w.execute(workerID, j)
+				execute(workerID, pgStore, j)
 			}
 		}(i)
 	}
 }
 
-func (w *Worker) execute(workerID int, j job.Job) {
+func execute(workerID int, pgStore *store.PostgresStore, j job.Job) {
+	err := runJob(j)
+	saveResult(workerID, pgStore, j.ID, err)
 
-	if err := w.store.SetState(j.ID, job.StatusRunning); err != nil {
-		log.Printf("Worker %d: failed to update job state: %v", workerID, err)
+	if err != nil {
+		log.Printf("Worker %d: job %s failed: %v", workerID, j.ID, err)
 		return
 	}
+	log.Printf("Worker %d: job %s completed", workerID, j.ID)
+}
 
-	handler, ok := w.registry.Lookup(j.Type)
-
-	if !ok {
-		err := fmt.Errorf("unknown job type: %s", j.Type)
-		w.fail(workerID, j, err)
-		return
-	}
-
+func runJob(j job.Job) error {
 	timeout := j.Timeout
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
 
-	ctx, cancel := context.WithTimeout(
-		context.Background(),
-		timeout,
-	)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	log.Printf("Worker %d executing job %s (%s)",
-		workerID, j.ID, j.Type)
-
-	if err := handler(ctx, j); err != nil {
-		w.fail(workerID, j, err)
-		return
-	}
-
-	if err := w.store.SetState(j.ID, job.StatusDone); err != nil {
-		log.Printf("Worker %d: failed to mark job done: %v",
-			workerID, err)
-		return
-	}
-
-	log.Printf("Worker %d completed job %s", workerID, j.ID)
+	return handlers.Handle(ctx, j)
 }
 
-func (w *Worker) fail(workerID int, j job.Job, err error) {
-	if stateErr := w.store.SetState(j.ID, job.StatusFailed); stateErr != nil {
-		log.Printf("Worker %d: failed to update failed state: %v",
-			workerID, stateErr)
+func saveResult(workerID int, pgStore *store.PostgresStore, jobID string, jobErr error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if jobErr != nil {
+		if err := pgStore.MarkFailed(ctx, jobID, jobErr.Error()); err != nil {
+			log.Printf("Worker %d: failed to mark job %s failed: %v", workerID, jobID, err)
+		}
+		return
 	}
 
-	log.Printf("Worker %d: job %s failed: %v",
-		workerID, j.ID, err)
+	if err := pgStore.MarkDone(ctx, jobID); err != nil {
+		log.Printf("Worker %d: failed to mark job %s done: %v", workerID, jobID, err)
+	}
 }

@@ -2,20 +2,15 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log"
-	"net/http"
 	"os"
-	"os/signal"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/swastik-gautam/go-job-queue/api"
-	"github.com/swastik-gautam/go-job-queue/handlers"
+	"github.com/swastik-gautam/go-job-queue/fetcher"
 	"github.com/swastik-gautam/go-job-queue/job"
-	"github.com/swastik-gautam/go-job-queue/scheduler"
 	"github.com/swastik-gautam/go-job-queue/store"
 	"github.com/swastik-gautam/go-job-queue/worker"
 )
@@ -38,32 +33,17 @@ func main() {
 
 	log.Println("connected to PostgreSQL")
 
-	// Shared channel used by the existing workers.
+	// Shared channel used to send claimed jobs to workers.
 	jobs := make(chan job.Job, 100)
-
-	// In-memory store used by the existing worker implementation.
-	jobStore := store.NewStore()
 
 	var wg sync.WaitGroup
 
-	// Register job handlers.
-	registry := handlers.NewRegistry()
-	handlers.RegisterAll(registry)
-
 	// Create and start workers.
-	w := worker.New(jobStore, registry)
-	worker.Start(jobs, 3, &wg, w)
+	worker.Start(pgStore, jobs, 3, &wg)
 
-	// Create and start delay scheduler.
-	delayScheduler := scheduler.NewScheduler()
-	delayScheduler.Start()
-
-	// Forward scheduled jobs to the worker pool.
-	go func() {
-		for j := range delayScheduler.Ready() {
-			jobs <- j
-		}
-	}()
+	// Create and start fetcher to poll PostgreSQL for pending jobs.
+	f := fetcher.New(pgStore, jobs, 1*time.Second)
+	go f.Start(context.Background())
 
 	// Setup HTTP API using PostgreSQL.
 	h := api.New(pgStore)
@@ -71,49 +51,9 @@ func main() {
 	r := gin.Default()
 	r.POST("/jobs", h.CreateJob)
 
-	// Setup HTTP server.
-	srv := &http.Server{
-		Addr:    ":8080",
-		Handler: r,
-	}
-
 	// Start HTTP server.
-	go func() {
-		if err := srv.ListenAndServe(); err != nil &&
-			!errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("server error: %v", err)
-		}
-	}()
-
 	log.Println("API server listening on :8080")
-
-	// Wait for shutdown signal.
-	ctx, stop := signal.NotifyContext(
-		context.Background(),
-		os.Interrupt,
-		syscall.SIGTERM,
-	)
-	defer stop()
-
-	<-ctx.Done()
-	stop()
-
-	log.Println("shutting down...")
-
-	// Shutdown HTTP server.
-	shutdownCtx, cancel := context.WithTimeout(
-		context.Background(),
-		10*time.Second,
-	)
-	defer cancel()
-
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Printf("http shutdown: %v", err)
+	if err := r.Run(":8080"); err != nil {
+		log.Fatalf("server error: %v", err)
 	}
-
-	// Close worker input and wait for workers.
-	close(jobs)
-	wg.Wait()
-
-	log.Println("bye")
 }
