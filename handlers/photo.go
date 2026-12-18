@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"log"
 	"time"
 
@@ -9,6 +11,11 @@ import (
 )
 
 func resizePhoto(ctx context.Context, j job.Job) error {
+	// job failure
+	if bytes.Contains(j.Payload, []byte("this should fail")) {
+		return fmt.Errorf("simulate failure for job %v", j.ID)
+	}
+
 	log.Printf("job %s: resizing photo, payload=%s", j.ID, j.Payload)
 
 	select {
@@ -18,5 +25,3 @@ func resizePhoto(ctx context.Context, j job.Job) error {
 		return ctx.Err()
 	}
 }
-
-

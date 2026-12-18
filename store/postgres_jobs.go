@@ -221,3 +221,15 @@ func (s *PostgresStore) MarkFailed(ctx context.Context, id string, errMsg string
 	}
 	return nil
 }
+
+func (s *PostgresStore) ScheduleRetry(ctx context.Context, id string, runAt time.Time, lastErr string) error {
+	const q = `
+		UPDATE jobs
+		SET status = $1,
+		    run_at = $2,
+		    last_error = $3
+		WHERE id = $4
+	`
+	_, err := s.DB.Exec(ctx, q, string(job.StatusPending), runAt, lastErr, id)
+	return err
+}
