@@ -49,7 +49,14 @@ func main() {
 	h := api.New(pgStore)
 
 	r := gin.Default()
+
+	// Register job creation endpoint.
 	r.POST("/jobs", h.CreateJob)
+
+	// Register dead letter queue endpoints.
+	r.GET("/jobs/dead", h.ListDeadJobs)
+	r.POST("/jobs/:id/replay", h.ReplayJob)
+	r.POST("/jobs/dead/replay", h.ReplayDeadJobs)
 
 	// Start HTTP server.
 	log.Println("API server listening on :8080")

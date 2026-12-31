@@ -16,5 +16,5 @@ func HandleFailure(ctx context.Context, s *store.PostgresStore, j job.Job, execE
 		return s.ScheduleRetry(ctx, j.ID, runAt, execErr.Error())
 	}
 	// no retry left
-	return s.MarkFailed(ctx, j.ID, execErr.Error())
+	return s.MarkDead(ctx, j.ID, execErr.Error())
 }

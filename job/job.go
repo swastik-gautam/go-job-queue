@@ -12,7 +12,6 @@ const (
 	StatusScheduled Status = "scheduled"
 	StatusRunning   Status = "running"
 	StatusDone      Status = "done"
-	StatusFailed    Status = "failed"
 	StatusDead      Status = "dead"
 )
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -98,5 +99,96 @@ func (h *Handler) CreateJob(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{
 		"message": "job accepted",
 		"id":      j.ID,
+	})
+}
+
+// ListDeadJobs retrieves the most recently finished dead jobs.
+func (h *Handler) ListDeadJobs(c *gin.Context) {
+	// Parse the requested limit, defaulting to 20 jobs.
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "20"))
+
+	// Validate the limit to prevent excessively large queries.
+	if err != nil || limit <= 0 || limit > 100 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "limit must be an integer between 1 and 100",
+		})
+		return
+	}
+
+	// Retrieve dead jobs from PostgreSQL.
+	result, err := h.store.ListDeadJobs(
+		c.Request.Context(),
+		limit,
+	)
+
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "failed to retrieve dead jobs",
+		})
+		return
+	}
+
+	// Return the retrieved jobs and their count.
+	c.JSON(http.StatusOK, gin.H{
+		"count": len(result),
+		"jobs":  result,
+	})
+}
+
+// ReplayJob makes a specific dead job eligible for execution again.
+func (h *Handler) ReplayJob(c *gin.Context) {
+	// Extract and validate the job ID from the URL.
+	id := c.Param("id")
+
+	_, err := uuid.Parse(id)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "invalid job ID",
+		})
+		return
+	}
+
+	// Reset the dead job for another execution cycle.
+	err = h.store.ReplayJob(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "failed to replay job",
+		})
+		return
+	}
+
+	// Confirm that the job has been queued for replay.
+	c.JSON(http.StatusAccepted, gin.H{
+		"message": "job queued for replay",
+		"id":      id,
+	})
+}
+
+// ReplayDeadJobs makes a batch of recent dead jobs eligible for execution again.
+func (h *Handler) ReplayDeadJobs(c *gin.Context) {
+	// Parse the requested batch size, defaulting to 20 jobs.
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "20"))
+
+	// Validate the batch size to prevent excessively large updates.
+	if err != nil || limit <= 0 || limit > 100 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "limit must be an integer between 1 and 100",
+		})
+		return
+	}
+
+	// Atomically replay up to the requested number of dead jobs.
+	result, err := h.store.ReplayDeadJobs(c.Request.Context(), limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "failed to replay dead jobs",
+		})
+		return
+	}
+
+	// Return the actual number of jobs queued for replay.
+	c.JSON(http.StatusAccepted, gin.H{
+		"message":  "jobs queued for replay",
+		"replayed": result,
 	})
 }
